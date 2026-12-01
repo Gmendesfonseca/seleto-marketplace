@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  DEV_IMAGE: seleto-marketplace:dev
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build dev image
+        run: docker build --target dev -t "$DEV_IMAGE" .
+      - name: RuboCop
+        run: docker run --rm "$DEV_IMAGE" bundle exec rubocop
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build dev image
+        run: docker build --target dev -t "$DEV_IMAGE" .
+      - name: RSpec
+        run: >-
+          docker run --rm --network host
+          -e RAILS_ENV=test -e DB_HOST=127.0.0.1 -e DB_PASSWORD=postgres
+          "$DEV_IMAGE"
+          bash -c "bin/rails db:prepare && bundle exec rspec"
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build production image
+        run: docker build --target production -t seleto-marketplace:ci .

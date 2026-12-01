@@ -10,9 +10,23 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_190000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_190100) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+
+  create_table "bids", force: :cascade do |t|
+    t.bigint "gig_id", null: false
+    t.string "profile_id", null: false
+    t.integer "amount_cents", null: false
+    t.text "message"
+    t.string "status", default: "pending", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["gig_id", "profile_id"], name: "index_bids_on_gig_id_and_profile_id", unique: true
+    t.index ["gig_id"], name: "index_bids_on_gig_id"
+    t.check_constraint "amount_cents > 0", name: "bids_amount_cents_positive"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'accepted'::character varying, 'rejected'::character varying]::text[])", name: "bids_status_known"
+  end
 
   create_table "gigs", force: :cascade do |t|
     t.string "company_id", null: false
@@ -26,6 +40,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_190000) do
     t.index ["company_id"], name: "index_gigs_on_company_id"
     t.index ["status"], name: "index_gigs_on_status"
     t.check_constraint "budget_cents > 0", name: "gigs_budget_cents_positive"
-    t.check_constraint "status::text = ANY (ARRAY['open'::character varying, 'awarded'::character varying]::text[])", name: "gigs_status_known"
+    t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'awarded'::character varying::text])", name: "gigs_status_known"
   end
+
+  add_foreign_key "bids", "gigs"
 end

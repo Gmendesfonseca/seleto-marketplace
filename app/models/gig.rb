@@ -6,6 +6,8 @@ class Gig < ApplicationRecord
   validates :currency, inclusion: { in: %w[BRL] }
   validates :status, inclusion: { in: STATUSES }
 
+  has_many :bids, dependent: :destroy
+
   scope :open_gigs, -> { where(status: "open") }
 
   def open?

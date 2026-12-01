@@ -3,10 +3,6 @@ require "rails_helper"
 RSpec.describe "Gigs", type: :request do
   let(:gig_params) { { title: "Logo", description: "Design a logo", budget_cents: 5_000 } }
 
-  def create_gig(**attrs)
-    Gig.create!({ company_id: "company-a", title: "Open gig", description: "Work", budget_cents: 1_000 }.merge(attrs))
-  end
-
   describe "POST /gigs" do
     it "creates an open BRL gig owned by the token's company" do
       post "/gigs", params: gig_params.merge(company_id: "spoofed"), headers: company_headers(company_id: "company-a"), as: :json

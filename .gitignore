@@ -1,0 +1,12 @@
+/log/*
+/tmp/*
+!/log/.keep
+!/tmp/.keep
+/storage/*
+/public/assets
+/coverage
+/.bundle
+/vendor/bundle
+.env*
+*.key
+.rspec_status

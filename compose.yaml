@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17.11-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      target: dev
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      HOME: /tmp
+      DB_HOST: db
+      DB_PASSWORD: postgres
+      # Development-only value; real deployments inject the identity service's secret.
+      JWT_SECRET: dev-only-secret-change-me
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    volumes:
+      - .:/rails
+    depends_on:
+      db:
+        condition: service_healthy
+    command: bash -c "bin/rails db:prepare && bin/rails server -b 0.0.0.0"
+
+volumes:
+  pgdata:

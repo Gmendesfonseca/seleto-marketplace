@@ -1,0 +1,10 @@
+.git
+.github
+.env*
+log/*
+tmp/*
+!log/.keep
+!tmp/.keep
+coverage
+docs
+README.md

@@ -23,7 +23,7 @@ Everything runs in containers; no local Ruby is needed.
 docker compose up app          # Postgres + API on http://127.0.0.1:3000
 curl http://127.0.0.1:3000/health
 
-scripts/rails.sh bundle exec rspec    # tests (Postgres starts alongside)
+scripts/rails.sh bash -c 'RAILS_ENV=test bin/rails db:prepare && bundle exec rspec'  # tests (Postgres starts alongside)
 scripts/rails.sh bundle exec rubocop  # lint
 scripts/rails.sh bin/rails db:migrate # any other command
 ```

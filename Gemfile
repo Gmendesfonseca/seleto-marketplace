@@ -19,5 +19,5 @@ group :development, :test do
   gem "rubocop-rails-omakase", require: false
   gem "rubocop", "1.92.2", require: false
   gem "rubocop-ast", "1.51.0", require: false
-  gem "parser", "3.3.13.0", require: false
+  gem "parser", "3.3.14.0", require: false
 end

@@ -11,11 +11,12 @@ RSpec.describe "funding without holding the escrow lock", type: :request do
   let(:escrow) { Escrow.create!(gig: gig, amount_cents: 900, currency: "BRL") }
 
   def purge
-    [ ProcessedWebhookEvent, Escrow, Bid, Gig ].each(&:delete_all)
+    [ OutboxEvent, ProcessedWebhookEvent, Escrow, Bid, Gig ].each(&:delete_all)
   end
 
   before do
     purge
+    create_bid(gig, profile_id: "person-1", status: "accepted")
     escrow
   end
 
@@ -74,6 +75,7 @@ RSpec.describe "funding without holding the escrow lock", type: :request do
     expect(response.parsed_body).to include("status" => "funded", "psp_payment_id" => "pay_1")
     expect(escrow.reload).to be_funded
     expect(ProcessedWebhookEvent.pluck(:status)).to eq([ "processed" ])
+    expect(OutboxEvent.pluck(:event_type)).to eq([ "escrow.funded" ])
   end
 
   it "creates one PSP payment when a second fund call lands while the first is waiting on the PSP" do

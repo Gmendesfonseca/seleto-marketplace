@@ -5,6 +5,8 @@ RSpec.describe "POST /gigs/:gig_id/escrow/release", type: :request do
   let!(:escrow) { Escrow.create!(gig: gig, amount_cents: 900, currency: "BRL", psp_payment_id: "pay_1") }
   let(:owner) { company_headers(company_id: "company-a") }
 
+  before { create_bid(gig, profile_id: "person-1", status: "accepted") }
+
   def release(headers: owner, gig_id: gig.id)
     post "/gigs/#{gig_id}/escrow/release", headers: headers
   end
@@ -19,6 +21,30 @@ RSpec.describe "POST /gigs/:gig_id/escrow/release", type: :request do
     expect(response.parsed_body["released_at"]).to be_present
     expect(escrow.reload).to be_released
     expect(escrow.released_at).to be_within(5.seconds).of(Time.current)
+  end
+
+  it "writes one escrow.released outbox event in the release transaction" do
+    escrow.mark_funded!
+
+    release
+
+    outbox = OutboxEvent.where(event_type: "escrow.released").to_a
+    expect(outbox.size).to eq(1)
+    expect(outbox.first.payload).to include("eventId" => outbox.first.id, "type" => "escrow.released")
+    expect(outbox.first.payload["data"]).to eq(
+      "gigId" => gig.id.to_s, "escrowId" => escrow.id.to_s, "companyId" => "company-a",
+      "profileId" => "person-1", "amountCents" => 900, "currency" => "BRL"
+    )
+  end
+
+  it "writes no outbox event when the release is refused" do
+    release
+    escrow.mark_funded!
+    release
+    release
+    release(headers: company_headers(company_id: "company-b"))
+
+    expect(OutboxEvent.count).to eq(1)
   end
 
   it "answers 409 and leaves a pending escrow alone" do

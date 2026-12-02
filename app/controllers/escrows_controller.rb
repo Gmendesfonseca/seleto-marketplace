@@ -31,6 +31,7 @@ class EscrowsController < ApplicationController
 
       if escrow.funded?
         escrow.release!
+        OutboxEvent.record_for!("escrow.released", escrow)
         render json: EscrowSerializer.call(escrow)
       else
         render json: { error: escrow.released? ? "already_released" : "escrow_not_funded" }, status: :conflict

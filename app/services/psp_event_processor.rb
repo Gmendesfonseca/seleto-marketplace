@@ -41,6 +41,7 @@ class PspEventProcessor
     return [ "rejected", "amount_or_currency_mismatch" ] unless matches?(escrow)
 
     escrow.mark_funded!(@data["payment_id"])
+    OutboxEvent.record_for!("escrow.funded", escrow)
     [ "processed", nil ]
   end
 

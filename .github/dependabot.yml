@@ -4,7 +4,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
   - package-ecosystem: bundler
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
+  - package-ecosystem: bundler
+    directory: /psp
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

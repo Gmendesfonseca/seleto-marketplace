@@ -1,0 +1,13 @@
+source "https://rubygems.org"
+
+gem "puma", "8.1.1"
+gem "rack", "3.2.8"
+gem "nio4r", "2.7.5", require: false
+
+group :test do
+  gem "rspec-core", "3.13.7"
+  gem "rspec-expectations", "3.13.6"
+  gem "rspec-mocks", "3.13.9"
+  gem "rspec-support", "3.13.8", require: false
+  gem "diff-lcs", "1.6.2", require: false
+end

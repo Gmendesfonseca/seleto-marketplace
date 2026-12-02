@@ -56,6 +56,9 @@ services:
   # Local stand-in for AWS, reachable only from the compose network.
   floci:
     image: floci/floci:2.5.0
+    environment:
+      # Queue URLs it hands out use this host, so other containers can follow them.
+      FLOCI_HOSTNAME: floci
 
   queue-init:
     image: amazon/aws-cli:2.40.3

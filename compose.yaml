@@ -22,6 +22,7 @@ services:
       DB_PASSWORD: postgres
       # Development-only value; real deployments inject the identity service's secret.
       JWT_SECRET: dev-only-secret-change-me
+      PSP_WEBHOOK_SECRET: dev-only-webhook-secret
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     volumes:

@@ -3,7 +3,8 @@ require "open3"
 
 RSpec.describe "JWT_SECRET at boot" do
   def boot_production(secret)
-    env = { "RAILS_ENV" => "production", "SECRET_KEY_BASE" => "x" * 64, "JWT_SECRET" => secret }
+    env = { "RAILS_ENV" => "production", "SECRET_KEY_BASE" => "x" * 64, "JWT_SECRET" => secret,
+            "PSP_WEBHOOK_SECRET" => "a-webhook-secret" }
     Open3.capture2e(env, "bin/rails", "runner", "puts :booted", chdir: Rails.root.to_s)
   end
 

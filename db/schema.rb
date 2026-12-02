@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -37,6 +37,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_110000) do
     t.datetime "funded_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "psp_idempotency_key"
+    t.datetime "funding_requested_at"
     t.index ["gig_id"], name: "index_escrows_on_gig_id", unique: true
     t.index ["psp_payment_id"], name: "index_escrows_on_psp_payment_id", unique: true
     t.check_constraint "(status::text = 'funded'::text) = (funded_at IS NOT NULL)", name: "escrows_funded_at_matches_status"

@@ -23,8 +23,22 @@ RSpec.describe "POST /gigs/:gig_id/escrow/fund", type: :request do
     expect(escrow.reload.psp_payment_id).to eq("pay_1")
     expect(PspClient).to have_received(:create_payment).with(
       amount_cents: 900, currency: "BRL", reference: escrow.id.to_s,
-      callback_url: Rails.configuration.x.psp_callback_url, idempotency_key: "escrow-#{escrow.id}"
+      callback_url: Rails.configuration.x.psp_callback_url, idempotency_key: escrow.psp_idempotency_key
     )
+    expect(escrow.psp_idempotency_key).to be_present
+    expect(escrow.funding_requested_at).to be_present
+  end
+
+  it "reuses the stored idempotency key when a failed attempt is retried" do
+    allow(PspClient).to receive(:create_payment).and_raise(PspClient::Error)
+    fund
+    key = escrow.reload.psp_idempotency_key
+
+    allow(PspClient).to receive(:create_payment).and_return(PspClient::Payment.new("pay_1", "pending"))
+    fund
+
+    expect(key).to be_present
+    expect(PspClient).to have_received(:create_payment).with(hash_including(idempotency_key: key)).twice
   end
 
   it "returns the same payment on a second call without a second PSP charge" do

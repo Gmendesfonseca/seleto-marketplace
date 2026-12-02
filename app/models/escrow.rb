@@ -17,7 +17,21 @@ class Escrow < ApplicationRecord
     status == "funded"
   end
 
-  def mark_funded!
-    update!(status: "funded", funded_at: Time.current)
+  # The caller holds the row lock. Returns the idempotency key to charge with, or nil when no payment is left
+  # to request. The key is created once, so a retry after a failed or interrupted attempt reuses it.
+  def begin_funding!
+    return unless pending? && psp_payment_id.nil?
+
+    update!(psp_idempotency_key: SecureRandom.uuid, funding_requested_at: Time.current) if psp_idempotency_key.nil?
+    psp_idempotency_key
+  end
+
+  # A webhook that arrived first already stored the id; it is not replaced.
+  def attach_payment!(payment_id)
+    update!(psp_payment_id: payment_id) if psp_payment_id.nil?
+  end
+
+  def mark_funded!(payment_id = psp_payment_id)
+    update!(status: "funded", funded_at: Time.current, psp_payment_id: payment_id)
   end
 end

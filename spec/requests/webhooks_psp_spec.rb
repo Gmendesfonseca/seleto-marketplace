@@ -29,6 +29,28 @@ RSpec.describe "POST /webhooks/psp", type: :request do
     expect(ProcessedWebhookEvent.pluck(:event_id, :status)).to eq([ [ "evt_1", "processed" ] ])
   end
 
+  context "when the payment id is not stored yet" do
+    before { escrow.update!(psp_payment_id: nil) }
+
+    it "funds an escrow whose funding was requested and stores the payment id from the event" do
+      escrow.update!(psp_idempotency_key: "key-1", funding_requested_at: Time.current)
+
+      deliver(event)
+
+      expect(escrow.reload).to be_funded
+      expect(escrow.psp_payment_id).to eq("pay_1")
+      expect(ProcessedWebhookEvent.pluck(:status)).to eq([ "processed" ])
+    end
+
+    it "ignores an escrow nobody asked to fund" do
+      deliver(event)
+
+      expect(escrow.reload).to be_pending
+      expect(escrow.psp_payment_id).to be_nil
+      expect(ProcessedWebhookEvent.pluck(:detail)).to eq([ "unknown_payment" ])
+    end
+  end
+
   it "funds exactly once when the same event arrives three times" do
     3.times { deliver(event) }
 

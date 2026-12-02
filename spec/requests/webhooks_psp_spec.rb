@@ -7,6 +7,8 @@ RSpec.describe "POST /webhooks/psp", type: :request do
   let(:gig) { create_gig(company_id: "company-a", status: "awarded") }
   let!(:escrow) { Escrow.create!(gig: gig, amount_cents: 900, currency: "BRL", psp_payment_id: "pay_1") }
 
+  before { create_bid(gig, profile_id: "person-1", status: "accepted") }
+
   def event(id: "evt_1", type: "payment.succeeded", **data)
     { id: id, type: type,
       data: { payment_id: "pay_1", reference: escrow.id.to_s, amount_cents: 900, currency: "BRL" }.merge(data) }
@@ -27,6 +29,54 @@ RSpec.describe "POST /webhooks/psp", type: :request do
     expect(escrow.reload).to be_funded
     expect(escrow.funded_at).to be_present
     expect(ProcessedWebhookEvent.pluck(:event_id, :status)).to eq([ [ "evt_1", "processed" ] ])
+  end
+
+  context "when the payment id is not stored yet" do
+    before { escrow.update!(psp_payment_id: nil) }
+
+    it "funds an escrow whose funding was requested and stores the payment id from the event" do
+      escrow.update!(psp_idempotency_key: "key-1", funding_requested_at: Time.current)
+
+      deliver(event)
+
+      expect(escrow.reload).to be_funded
+      expect(escrow.psp_payment_id).to eq("pay_1")
+      expect(ProcessedWebhookEvent.pluck(:status)).to eq([ "processed" ])
+    end
+
+    it "ignores an escrow nobody asked to fund" do
+      deliver(event)
+
+      expect(escrow.reload).to be_pending
+      expect(escrow.psp_payment_id).to be_nil
+      expect(ProcessedWebhookEvent.pluck(:detail)).to eq([ "unknown_payment" ])
+    end
+  end
+
+  it "writes one escrow.funded outbox event in the funding transaction" do
+    deliver(event)
+
+    outbox = OutboxEvent.all.to_a
+    expect(outbox.size).to eq(1)
+    expect(outbox.first.event_type).to eq("escrow.funded")
+    expect(outbox.first.payload["data"]).to eq(
+      "gigId" => gig.id.to_s, "escrowId" => escrow.id.to_s, "companyId" => "company-a",
+      "profileId" => "person-1", "amountCents" => 900, "currency" => "BRL"
+    )
+    expect(outbox.first.payload["eventId"]).to eq(outbox.first.id)
+  end
+
+  it "writes no outbox event for duplicates, mismatches, unknown payments or other event types" do
+    deliver(event)
+    deliver(event)
+    deliver(event(id: "evt_2"))
+    OutboxEvent.delete_all
+    escrow.update_columns(status: "pending", funded_at: nil)
+    deliver(event(id: "evt_3", amount_cents: 1))
+    deliver(event(id: "evt_4", payment_id: "pay_nope"))
+    deliver(event(id: "evt_5", type: "payment.failed"))
+
+    expect(OutboxEvent.count).to eq(0)
   end
 
   it "funds exactly once when the same event arrives three times" do
@@ -151,6 +201,7 @@ RSpec.describe "POST /webhooks/psp", type: :request do
 
     expect { deliver(event) }.to raise_error(ActiveRecord::StatementInvalid)
     expect(ProcessedWebhookEvent.count).to eq(0)
+    expect(OutboxEvent.count).to eq(0)
   end
 
   it "locks the escrow row before changing it" do

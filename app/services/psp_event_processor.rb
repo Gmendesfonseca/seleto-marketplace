@@ -29,10 +29,10 @@ class PspEventProcessor
   def apply
     return [ "ignored", "unsupported_event_type" ] unless @event["type"] == "payment.succeeded"
 
-    # Lookup by the escrow id echoed as the reference, not by payment id: the funding call holds
-    # this row lock until the payment id is committed, so the webhook cannot race past it.
+    # Lookup by the escrow id echoed as the reference, not by payment id: the funding call does not hold
+    # a lock while the PSP answers, so the event can arrive before the payment id is stored.
     escrow = Escrow.lock.find_by(id: @data["reference"])
-    unless escrow && escrow.psp_payment_id == @data["payment_id"]
+    unless escrow && payment_matches?(escrow)
       Rails.logger.warn("PSP event #{@event['id']} references an unknown payment #{@data['payment_id'].inspect}")
       return [ "ignored", "unknown_payment" ]
     end
@@ -40,8 +40,16 @@ class PspEventProcessor
     return [ "ignored", "already_funded" ] if escrow.funded?
     return [ "rejected", "amount_or_currency_mismatch" ] unless matches?(escrow)
 
-    escrow.mark_funded!
+    escrow.mark_funded!(@data["payment_id"])
+    OutboxEvent.record_for!("escrow.funded", escrow)
     [ "processed", nil ]
+  end
+
+  # Without a stored id the event is accepted only for an escrow whose funding was requested.
+  def payment_matches?(escrow)
+    return escrow.psp_payment_id == @data["payment_id"] if escrow.psp_payment_id
+
+    @data["payment_id"].is_a?(String) && escrow.funding_requested_at.present?
   end
 
   def matches?(escrow)

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_02_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -37,11 +37,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_110000) do
     t.datetime "funded_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "psp_idempotency_key"
+    t.datetime "funding_requested_at"
+    t.datetime "released_at"
     t.index ["gig_id"], name: "index_escrows_on_gig_id", unique: true
     t.index ["psp_payment_id"], name: "index_escrows_on_psp_payment_id", unique: true
-    t.check_constraint "(status::text = 'funded'::text) = (funded_at IS NOT NULL)", name: "escrows_funded_at_matches_status"
+    t.check_constraint "(status::text = 'released'::text) = (released_at IS NOT NULL)", name: "escrows_released_at_matches_status"
+    t.check_constraint "(status::text = ANY (ARRAY['funded'::character varying, 'released'::character varying]::text[])) = (funded_at IS NOT NULL)", name: "escrows_funded_at_matches_status"
     t.check_constraint "amount_cents > 0", name: "escrows_amount_cents_positive"
-    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'funded'::character varying::text])", name: "escrows_status_known"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'funded'::character varying, 'released'::character varying]::text[])", name: "escrows_status_known"
   end
 
   create_table "gigs", force: :cascade do |t|
@@ -57,6 +61,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_02_110000) do
     t.index ["status"], name: "index_gigs_on_status"
     t.check_constraint "budget_cents > 0", name: "gigs_budget_cents_positive"
     t.check_constraint "status::text = ANY (ARRAY['open'::character varying::text, 'awarded'::character varying::text])", name: "gigs_status_known"
+  end
+
+  create_table "outbox_events", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.string "event_type", null: false
+    t.jsonb "payload", null: false
+    t.datetime "occurred_at", null: false
+    t.datetime "published_at"
+    t.integer "attempts", default: 0, null: false
+    t.text "last_error"
+    t.datetime "next_attempt_at", default: -> { "now()" }, null: false
+    t.index ["next_attempt_at"], name: "index_outbox_events_unpublished", where: "(published_at IS NULL)"
+    t.check_constraint "event_type::text = ANY (ARRAY['escrow.funded'::character varying, 'escrow.released'::character varying]::text[])", name: "outbox_events_event_type_known"
   end
 
   create_table "processed_webhook_events", force: :cascade do |t|

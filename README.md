@@ -11,7 +11,8 @@ Freelance gig marketplace for Seleto, built as a Rails API: companies post gigs,
 | `seleto-backend` | Owns identity: sign-in, sign-up, and the JWTs this service verifies |
 | `seleto-notifications` | Notification delivery |
 | `seleto-mfe` | Front end |
-| `seleto-marketplace` (this repo) | Gigs, bids, bid acceptance and escrow funding |
+| `seleto-ledger` | Consumes the escrow events this service publishes (see [Events](#events)) |
+| `seleto-marketplace` (this repo) | Gigs, bids, bid acceptance, escrow funding and release |
 
 This service has no users table. It trusts the access token issued by `seleto-backend` and stores only the opaque `companyId` and `profileId` strings from it. See [ADR 0001](docs/adr/0001-rails-for-the-marketplace.md).
 
@@ -20,7 +21,7 @@ This service has no users table. It trusts the access token issued by `seleto-ba
 Everything runs in containers; no local Ruby is needed.
 
 ```sh
-docker compose up app psp      # Postgres + API on http://127.0.0.1:3000, fake PSP on :4000
+docker compose up app psp relay  # Postgres + API on http://127.0.0.1:3000, fake PSP on :4000, outbox relay + Floci
 curl http://127.0.0.1:3000/health
 
 scripts/rails.sh bash -c 'RAILS_ENV=test bin/rails db:prepare && bundle exec rspec'  # tests (Postgres starts alongside)
@@ -39,6 +40,8 @@ Configuration:
 | `SECRET_KEY_BASE` | Required in production |
 | `PSP_WEBHOOK_SECRET` | Shared HMAC secret for PSP webhooks. Required outside the test environment; the app refuses to boot without it. |
 | `PSP_URL`, `PSP_CALLBACK_URL` | Where to reach the PSP, and the webhook URL it is told to call back |
+| `AWS_ENDPOINT_URL`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | SQS access for the outbox relay. Compose points the endpoint at Floci, an AWS emulator that is only reachable inside the compose network. |
+| `SQS_QUEUE_NAME` | Queue the relay publishes to (default `seleto-ledger-events`) |
 
 The production image is the default `docker build .` target and runs as a non-root user.
 
@@ -62,6 +65,7 @@ Errors are JSON: `{"error": "<code>"}` or `{"errors": {"<field>": [...]}}` for v
 | `POST /gigs/:gig_id/bids/:id/accept` | owning company | `200` `{gig, bid}`; `404` for any other company; `409` if already awarded; `403` for candidates |
 | `GET /gigs/:gig_id/escrow` | owning company | `200` escrow; `404` for any other company; `409` if the gig has no escrow yet; `403` for candidates |
 | `POST /gigs/:gig_id/escrow/fund` | owning company | `201` escrow with its `psp_payment_id` on the first call, `200` with the same payment on repeats; `404` for any other company; `409` if not awarded; `502` if the PSP is down; `403` for candidates |
+| `POST /gigs/:gig_id/escrow/release` | owning company | `200` escrow with `status: released` and `released_at`; `404` for any other company; `409` `escrow_not_funded` if not funded yet; `409` `already_released` on a second release; `409` `gig_not_awarded` if there is no escrow; `403` for candidates |
 | `POST /webhooks/psp` | the PSP (HMAC, no JWT) | `200` processed, ignored or duplicate; `401` bad or missing signature; `400` stale timestamp or malformed event |
 
 Accepting a bid marks the gig `awarded`, the bid `accepted` and the other bids `rejected` in one transaction under a row lock on the gig, so two concurrent accepts cannot both succeed. The same transaction creates the gig's `pending` escrow for the accepted amount, in integer cents.
@@ -76,18 +80,20 @@ sequenceDiagram
     participant M as Marketplace
     participant P as PSP
     C->>M: POST /gigs/:id/escrow/fund
-    M->>P: POST /payments (Idempotency-Key: escrow-<id>)
+    M->>M: short transaction: store idempotency key, mark funding requested
+    M->>P: POST /payments (Idempotency-Key: stored key, no lock held)
     P-->>M: {id, status: pending}
+    M->>M: short transaction: store psp_payment_id
     M-->>C: 201 escrow with psp_payment_id
     P->>M: POST /webhooks/psp payment.succeeded (signed)
     M->>M: verify signature and timestamp
-    M->>M: store event id (unique), lock escrow, pending -> funded
+    M->>M: store event id (unique), lock escrow, pending -> funded, write escrow.funded to the outbox
     M-->>P: 200
     P->>M: same event again (retry or duplicate)
     M-->>P: 200, no change
 ```
 
-- **Idempotent funding.** Funding twice returns the same payment; the PSP also receives an `Idempotency-Key`, so it never charges twice.
+- **Idempotent funding.** Funding twice returns the same payment; the PSP also receives a stored `Idempotency-Key`, so it never charges twice. No database lock is held while the PSP answers, and a webhook that arrives before the payment id is stored is still matched by the `reference` the PSP echoes.
 - **Signed webhooks.** The header is `Psp-Signature: t=<unix seconds>,v1=<hex>`, where `v1` is HMAC-SHA256 over `<t>.<raw body>` with `PSP_WEBHOOK_SECRET`. It is compared in constant time and a timestamp more than 5 minutes off is refused as a replay.
 - **Duplicates are harmless.** Each event id is stored once (unique index); a repeat answers `200` and changes nothing. Two different events for the same payment still fund the escrow once, because the escrow is locked and checked.
 - **Amount or currency mismatch** records the event as `rejected` and leaves the escrow `pending`.
@@ -95,9 +101,35 @@ sequenceDiagram
 
 Fake PSP knobs (`psp` service environment): `PSP_DUPLICATE_DELIVERIES` (default 3, or `duplicate_deliveries` in the create request), `PSP_DELIVERY_DELAY` seconds (default 1), `PSP_MAX_ATTEMPTS` (default 5) and `PSP_RETRY_BASE_DELAY` seconds (default 0.5, doubling).
 
+## Events
+
+Funding and releasing an escrow each write an event to the `outbox_events` table in the same transaction as the change. `bin/outbox_relay` (the `relay` compose service) polls unpublished rows in small batches with `FOR UPDATE SKIP LOCKED`, sends them to the SQS standard queue `seleto-ledger-events` and sets `published_at`. A failed send keeps the row, counts the attempt, records `last_error` and retries with exponential backoff (capped at 5 minutes). See [ADR 0003](docs/adr/0003-outbox-to-ledger.md).
+
+Delivery is at-least-once: a relay that crashes between sending and marking a row sends it again. Consumers must dedupe by `eventId`.
+
+Message body:
+
+```json
+{
+  "eventId": "<uuid, the outbox row id>",
+  "type": "escrow.funded",
+  "occurredAt": "2026-12-02T13:00:00.000Z",
+  "data": {
+    "gigId": "1",
+    "escrowId": "1",
+    "companyId": "company-a",
+    "profileId": "person-1",
+    "amountCents": 900,
+    "currency": "BRL"
+  }
+}
+```
+
+`type` is `escrow.funded` (written when the PSP webhook funds the escrow) or `escrow.released` (written by the release endpoint). `profileId` is the candidate whose bid was accepted. Every id is a string; `amountCents` is an integer.
+
 ## Demo
 
-`scripts/demo.sh` builds and starts the stack, runs the whole flow (post gig, bid, accept, fund, wait for the webhook) and asserts the guards: a refresh token gets `401`, another company gets `404` on fund, a forged webhook gets `401`, and the PSP delivered at least 3 times while exactly one processed event and one funded escrow exist. It needs Docker, `curl`, `jq` and `openssl`, tears the stack down at the end (`DEMO_KEEP=1` keeps it) and exits non-zero on any failed check.
+`scripts/demo.sh` builds and starts the stack, runs the whole flow (post gig, bid, accept, fund, wait for the webhook) and asserts the guards: a refresh token gets `401`, another company gets `404` on fund, a forged webhook gets `401`, and the PSP delivered at least 3 times while exactly one processed event and one funded escrow exist. It then releases the escrow (a second release gets `409`) and checks that the relay published both outbox events and that the queue holds exactly one message per `eventId`, which it drains. It needs Docker, `curl`, `jq` and `openssl`, tears the stack down at the end (`DEMO_KEEP=1` keeps it) and exits non-zero on any failed check.
 
 ## CI
 
@@ -105,7 +137,7 @@ GitHub Actions runs RuboCop, RSpec against a Postgres service, a production imag
 
 ## Next
 
-Releasing escrow to the candidate (payout) and a double-entry ledger are not built yet; escrow only goes from `pending` to `funded`.
+Paying out the candidate, refunds and disputes are not built; `released` only records that the company released the escrow. The double-entry ledger consumes the events above in its own service.
 
 ## License
 

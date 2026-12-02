@@ -3,7 +3,7 @@ GEM
   specs:
     diff-lcs (1.6.2)
     nio4r (2.7.5)
-    puma (8.1.1)
+    puma (8.1.2)
       nio4r (~> 2.0)
     rack (3.2.8)
     rspec-core (3.13.7)
@@ -23,7 +23,7 @@ PLATFORMS
 DEPENDENCIES
   diff-lcs (= 1.6.2)
   nio4r (= 2.7.5)
-  puma (= 8.1.1)
+  puma (= 8.1.2)
   rack (= 3.2.8)
   rspec-core (= 3.13.7)
   rspec-expectations (= 3.13.6)
@@ -33,7 +33,7 @@ DEPENDENCIES
 CHECKSUMS
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
   nio4r (2.7.5) sha256=6c90168e48fb5f8e768419c93abb94ba2b892a1d0602cb06eef16d8b7df1dca1
-  puma (8.1.1) sha256=24800758cf064ecc19d056301b6946f628d77ea14653d485fa17ff6a6331555c
+  puma (8.1.2) sha256=3a6d9a34c9a4d0175eabd11b703939b5d43ebe08bc2534ac7dfd4df33a6ceedc
   rack (3.2.8) sha256=1fecc85e463ebc7a2a945fff829ffcd549babeb1556384796fad946c28dc4ec7
   rspec-core (3.13.7) sha256=c64ff16d9788119805cbc6a3f4b6d87cc22417c2d25976a3330de136896b5469
   rspec-expectations (3.13.6) sha256=bf538ca6d367ff5b0d85a87fdb5c0c6038f2cd1308a0eeba07476caa02d22f35

@@ -1,5 +1,5 @@
 class Escrow < ApplicationRecord
-  STATUSES = %w[pending funded].freeze
+  STATUSES = %w[pending funded released].freeze
 
   belongs_to :gig
 
@@ -31,7 +31,15 @@ class Escrow < ApplicationRecord
     update!(psp_payment_id: payment_id) if psp_payment_id.nil?
   end
 
+  def released?
+    status == "released"
+  end
+
   def mark_funded!(payment_id = psp_payment_id)
     update!(status: "funded", funded_at: Time.current, psp_payment_id: payment_id)
+  end
+
+  def release!
+    update!(status: "released", released_at: Time.current)
   end
 end

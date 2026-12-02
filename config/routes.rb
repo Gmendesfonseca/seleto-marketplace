@@ -5,6 +5,7 @@ Rails.application.routes.draw do
   resources :gigs, only: %i[index create] do
     resource :escrow, only: :show do
       post :fund
+      post :release
     end
 
     resources :bids, only: %i[index create] do

@@ -47,4 +47,21 @@ RSpec.describe Escrow do
     expect(escrow.reload).to be_funded
     expect(escrow.funded_at).to be_within(5.seconds).of(Time.current)
   end
+
+  it "stamps released_at when released and keeps funded_at" do
+    escrow = build_escrow.tap(&:save!)
+    escrow.mark_funded!
+
+    escrow.release!
+
+    expect(escrow.reload).to be_released
+    expect(escrow.released_at).to be_within(5.seconds).of(Time.current)
+    expect(escrow.funded_at).to be_present
+  end
+
+  it "rejects released_at on an escrow that is not released at the database" do
+    escrow = build_escrow.tap(&:save!)
+
+    expect { escrow.update_columns(released_at: Time.current) }.to raise_error(ActiveRecord::StatementInvalid)
+  end
 end

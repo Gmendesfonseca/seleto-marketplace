@@ -2,6 +2,7 @@
 require_relative "../config/environment"
 
 $stdout.sync = true
-Rails.logger = ActiveSupport::Logger.new($stdout)
-puts "outbox relay started"
-OutboxRelay.new.run
+logger = ActiveSupport::Logger.new($stdout, level: :info)
+Rails.logger = ActiveRecord::Base.logger = logger
+logger.info("outbox relay started")
+OutboxRelay.new(logger: logger).run

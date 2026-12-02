@@ -12,11 +12,12 @@ services:
       retries: 20
 
   app:
-    build:
+    build: &app-build
       context: .
       target: dev
+    image: seleto-marketplace:dev
     user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
-    environment:
+    environment: &app-env
       HOME: /tmp
       DB_HOST: db
       DB_PASSWORD: postgres
@@ -51,6 +52,44 @@ services:
       PSP_DUPLICATE_DELIVERIES: "3"
     ports:
       - "127.0.0.1:${PSP_PORT:-4000}:4000"
+
+  # Local stand-in for AWS, reachable only from the compose network.
+  floci:
+    image: floci/floci:2.5.0
+
+  queue-init:
+    image: amazon/aws-cli:2.40.3
+    depends_on:
+      - floci
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until aws --endpoint-url http://floci:4566 sqs list-queues >/dev/null 2>&1; do sleep 1; done
+        aws --endpoint-url http://floci:4566 sqs create-queue --queue-name seleto-ledger-events
+
+  relay:
+    build: *app-build
+    image: seleto-marketplace:dev
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      <<: *app-env
+      AWS_ENDPOINT_URL: http://floci:4566
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - .:/rails
+    depends_on:
+      app:
+        condition: service_healthy
+      queue-init:
+        condition: service_completed_successfully
+    command: bin/outbox_relay
 
 volumes:
   pgdata:

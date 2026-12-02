@@ -120,7 +120,7 @@ RSpec.describe OutboxRelay do
           ActiveRecord::Base.connection_pool.with_connection { relay(second_sent, batch_size: 2).run_once }
         end
         second_finished = second.join(3)
-        second.join
+        second.kill unless second_finished
       end
       relay(first, batch_size: 2).run_once
 

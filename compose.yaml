@@ -20,8 +20,13 @@ services:
       HOME: /tmp
       DB_HOST: db
       DB_PASSWORD: postgres
-      # Development-only value; real deployments inject the identity service's secret.
-      JWT_SECRET: dev-only-secret-change-me
+      # Development-only values; real deployments inject the identity service's secret
+      # and the payment provider's webhook secret.
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me}
+      PSP_WEBHOOK_SECRET: ${PSP_WEBHOOK_SECRET:-dev-only-webhook-secret}
+      PSP_URL: http://psp:4000
+      PSP_CALLBACK_URL: http://app:3000/webhooks/psp
+      RAILS_DEVELOPMENT_HOSTS: app
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     volumes:
@@ -29,7 +34,23 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "ruby", "-rnet/http", "-e", "exit(Net::HTTP.get_response(URI('http://127.0.0.1:3000/health')).is_a?(Net::HTTPOK) ? 0 : 1)"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
     command: bash -c "bin/rails db:prepare && bin/rails server -b 0.0.0.0"
+
+  psp:
+    build:
+      context: ./psp
+    environment:
+      PSP_WEBHOOK_SECRET: ${PSP_WEBHOOK_SECRET:-dev-only-webhook-secret}
+      PSP_DELIVERY_DELAY: "1"
+      PSP_DUPLICATE_DELIVERIES: "3"
+    ports:
+      - "127.0.0.1:${PSP_PORT:-4000}:4000"
 
 volumes:
   pgdata:

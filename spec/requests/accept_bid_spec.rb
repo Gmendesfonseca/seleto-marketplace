@@ -23,6 +23,28 @@ RSpec.describe "POST /gigs/:gig_id/bids/:id/accept", type: :request do
     expect(loser.reload.status).to eq("rejected")
   end
 
+  it "creates a pending escrow for the accepted amount in the same transaction" do
+    accept(winner)
+
+    escrow = gig.reload.escrow
+    expect(escrow).to have_attributes(
+      amount_cents: winner.amount_cents, currency: gig.currency, status: "pending", psp_payment_id: nil
+    )
+  end
+
+  it "creates no escrow when the accept is refused" do
+    accept(winner, headers: company_headers(company_id: "company-b"))
+
+    expect(Escrow.count).to eq(0)
+  end
+
+  it "keeps a single escrow after a second accept" do
+    accept(winner)
+    accept(loser)
+
+    expect(Escrow.where(gig_id: gig.id).pluck(:amount_cents)).to eq([ winner.amount_cents ])
+  end
+
   it "answers 409 to a second accept and leaves the first result untouched" do
     accept(winner)
     accept(loser)

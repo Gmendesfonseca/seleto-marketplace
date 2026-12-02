@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# End-to-end demo against the compose stack (app + psp + postgres):
+# post a gig, bid, accept, fund the escrow, and let the fake PSP deliver the signed
+# webhook several times. Exits non-zero when any assertion fails.
+#   scripts/demo.sh               # builds, starts, runs, tears the stack down
+#   DEMO_KEEP=1 scripts/demo.sh   # leaves the stack running afterwards
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-seleto-mkt-demo}"
+export LOCAL_UID="${LOCAL_UID:-$(id -u)}" LOCAL_GID="${LOCAL_GID:-$(id -g)}"
+export APP_PORT="${APP_PORT:-3000}" PSP_PORT="${PSP_PORT:-4000}"
+export JWT_SECRET="demo-jwt-signing-key" PSP_WEBHOOK_SECRET="demo-webhook-signing-key"
+APP="http://127.0.0.1:${APP_PORT}"
+PSP="http://127.0.0.1:${PSP_PORT}"
+WORK="$(mktemp -d)"
+FAILED=0
+CHECKS=0
+
+cleanup() {
+  rm -rf "$WORK"
+  if [ "${DEMO_KEEP:-0}" != "1" ]; then docker compose down -v --remove-orphans >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+mint_token() { # profileId companyId|null typ
+  local company header payload signature
+  if [ "$2" = null ]; then company=null; else company="\"$2\""; fi
+  header="$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | b64url)"
+  payload="$(printf '{"sub":"user-%s","profileId":"%s","companyId":%s,"typ":"%s","exp":%s}' \
+    "$1" "$1" "$company" "$3" "$(( $(date +%s) + 3600 ))" | b64url)"
+  signature="$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -hmac "$JWT_SECRET" -binary | b64url)"
+  printf '%s.%s.%s' "$header" "$payload" "$signature"
+}
+
+# api METHOD URL TOKEN [JSON_BODY] -> sets STATUS and BODY
+api() {
+  local args=(-s -o "$WORK/body" -w '%{http_code}' -X "$1" "$2" -H 'Content-Type: application/json')
+  if [ -n "${3:-}" ]; then args+=(-H "Authorization: Bearer $3"); fi
+  if [ -n "${4:-}" ]; then args+=(--data "$4"); fi
+  STATUS="$(curl "${args[@]}")"
+  BODY="$(cat "$WORK/body")"
+}
+
+check() { # description expected actual
+  CHECKS=$((CHECKS + 1))
+  if [ "$2" = "$3" ]; then
+    printf 'ok   %s\n' "$1"
+  else
+    printf 'FAIL %s (expected %s, got %s)\n' "$1" "$2" "$3"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+check_at_least() { # description minimum actual
+  CHECKS=$((CHECKS + 1))
+  if [ "$3" -ge "$2" ]; then
+    printf 'ok   %s (%s)\n' "$1" "$3"
+  else
+    printf 'FAIL %s (expected >= %s, got %s)\n' "$1" "$2" "$3"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+wait_for() { # seconds command...
+  local deadline=$(( $(date +%s) + $1 ))
+  shift
+  until "$@"; do
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
+    sleep 1
+  done
+}
+
+echo "== starting the stack (project ${COMPOSE_PROJECT_NAME}, app :${APP_PORT}, psp :${PSP_PORT})"
+docker compose up -d --build --wait --wait-timeout 240 app psp
+
+COMPANY_A="$(mint_token company-a company-a access)"
+COMPANY_B="$(mint_token company-b company-b access)"
+CANDIDATE="$(mint_token person-1 null access)"
+REFRESH="$(mint_token company-a company-a refresh)"
+
+echo "== marketplace flow"
+api POST "$APP/gigs" "$COMPANY_A" '{"title":"Landing page","description":"Build it","budget_cents":1000}'
+check "company A posts a gig" 201 "$STATUS"
+GIG_ID="$(jq -r .id <<<"$BODY")"
+
+api POST "$APP/gigs/$GIG_ID/bids" "$CANDIDATE" '{"amount_cents":900,"message":"I can do it"}'
+check "candidate bids" 201 "$STATUS"
+BID_ID="$(jq -r .id <<<"$BODY")"
+
+api POST "$APP/gigs/$GIG_ID/bids/$BID_ID/accept" "$COMPANY_A"
+check "company A accepts the bid" 200 "$STATUS"
+
+api GET "$APP/gigs/$GIG_ID/escrow" "$COMPANY_A"
+check "a pending escrow exists for the accepted amount" "pending:900" "$(jq -r '"\(.status):\(.amount_cents)"' <<<"$BODY")"
+
+echo "== guards"
+api POST "$APP/gigs" "$REFRESH" '{"title":"x","description":"x","budget_cents":1}'
+check "a refresh token is refused" 401 "$STATUS"
+
+api POST "$APP/gigs/$GIG_ID/escrow/fund" "$COMPANY_B"
+check "company B cannot fund company A's escrow" 404 "$STATUS"
+
+api POST "$APP/gigs/$GIG_ID/escrow/fund" "$CANDIDATE"
+check "a candidate cannot fund" 403 "$STATUS"
+
+FORGED_BODY='{"id":"evt_forged","type":"payment.succeeded","data":{"payment_id":"pay_x","reference":"1","amount_cents":900,"currency":"BRL"}}'
+FORGED_SIGNATURE="$(printf '0%.0s' {1..64})"
+STATUS="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$APP/webhooks/psp" -H 'Content-Type: application/json' \
+  -H "Psp-Signature: t=$(date +%s),v1=$FORGED_SIGNATURE" --data "$FORGED_BODY")"
+check "a forged webhook is refused" 401 "$STATUS"
+
+echo "== funding through the fake PSP"
+api POST "$APP/gigs/$GIG_ID/escrow/fund" "$COMPANY_A"
+check "company A funds the escrow" 201 "$STATUS"
+PAYMENT_ID="$(jq -r .psp_payment_id <<<"$BODY")"
+api POST "$APP/gigs/$GIG_ID/escrow/fund" "$COMPANY_A"
+check "funding twice returns the same payment" "200:$PAYMENT_ID" "$STATUS:$(jq -r .psp_payment_id <<<"$BODY")"
+
+escrow_funded() {
+  api GET "$APP/gigs/$GIG_ID/escrow" "$COMPANY_A"
+  [ "$(jq -r .status <<<"$BODY")" = funded ]
+}
+wait_for 60 escrow_funded || true
+check "the escrow becomes funded" funded "$(jq -r .status <<<"$BODY")"
+
+psp_deliveries() { curl -s "$PSP/payments/$PAYMENT_ID" | jq -r .deliveries; }
+duplicates_arrived() { [ "$(psp_deliveries)" -ge 3 ]; }
+wait_for 30 duplicates_arrived || true
+check_at_least "the PSP delivered the event at least 3 times" 3 "$(psp_deliveries)"
+
+sql() { docker compose exec -T db psql -U postgres -d seleto_marketplace_development -tAc "$1"; }
+check "exactly one processed success event for the payment" 1 \
+  "$(sql "SELECT count(*) FROM processed_webhook_events WHERE psp_payment_id = '$PAYMENT_ID' AND status = 'processed'")"
+check "the duplicates left no extra rows" 1 \
+  "$(sql "SELECT count(*) FROM processed_webhook_events WHERE psp_payment_id = '$PAYMENT_ID'")"
+check "exactly one funded escrow for the gig" 1 \
+  "$(sql "SELECT count(*) FROM escrows WHERE gig_id = $GIG_ID AND status = 'funded'")"
+
+echo "== summary"
+printf 'gig %s, bid %s, payment %s\n' "$GIG_ID" "$BID_ID" "$PAYMENT_ID"
+printf 'PSP deliveries %s\n' "$(psp_deliveries)"
+printf '%s checks, %s failed\n' "$CHECKS" "$FAILED"
+[ "$FAILED" -eq 0 ]

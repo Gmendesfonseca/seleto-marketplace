@@ -45,6 +45,7 @@ class BidsController < ApplicationController
     gig.bids.where.not(id: bid.id).update_all(status: "rejected", updated_at: Time.current)
     bid.update!(status: "accepted")
     gig.update!(status: "awarded")
+    gig.create_escrow!(amount_cents: bid.amount_cents, currency: gig.currency)
   end
 
   def save_bid(bid)

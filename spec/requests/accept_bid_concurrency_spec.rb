@@ -4,6 +4,7 @@ RSpec.describe "Concurrent accepts", type: :request do
   self.use_transactional_tests = false
 
   after do
+    Escrow.delete_all
     Bid.delete_all
     Gig.delete_all
   end
@@ -30,5 +31,6 @@ RSpec.describe "Concurrent accepts", type: :request do
     expect(statuses).to contain_exactly(200, 409)
     expect(gig.reload.status).to eq("awarded")
     expect(gig.bids.pluck(:status)).to contain_exactly("accepted", "rejected")
+    expect(Escrow.where(gig_id: gig.id).count).to eq(1)
   end
 end

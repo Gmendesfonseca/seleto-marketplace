@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_01_190100) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_02_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -26,6 +26,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_190100) do
     t.index ["gig_id"], name: "index_bids_on_gig_id"
     t.check_constraint "amount_cents > 0", name: "bids_amount_cents_positive"
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying, 'accepted'::character varying, 'rejected'::character varying]::text[])", name: "bids_status_known"
+  end
+
+  create_table "escrows", force: :cascade do |t|
+    t.bigint "gig_id", null: false
+    t.integer "amount_cents", null: false
+    t.string "currency", null: false
+    t.string "status", default: "pending", null: false
+    t.string "psp_payment_id"
+    t.datetime "funded_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["gig_id"], name: "index_escrows_on_gig_id", unique: true
+    t.index ["psp_payment_id"], name: "index_escrows_on_psp_payment_id", unique: true
+    t.check_constraint "(status::text = 'funded'::text) = (funded_at IS NOT NULL)", name: "escrows_funded_at_matches_status"
+    t.check_constraint "amount_cents > 0", name: "escrows_amount_cents_positive"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'funded'::character varying::text])", name: "escrows_status_known"
   end
 
   create_table "gigs", force: :cascade do |t|
@@ -44,4 +60,5 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_01_190100) do
   end
 
   add_foreign_key "bids", "gigs"
+  add_foreign_key "escrows", "gigs"
 end

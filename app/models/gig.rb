@@ -7,6 +7,7 @@ class Gig < ApplicationRecord
   validates :status, inclusion: { in: STATUSES }
 
   has_many :bids, dependent: :destroy
+  has_one :escrow, dependent: :destroy
 
   scope :open_gigs, -> { where(status: "open") }
 

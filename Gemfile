@@ -4,7 +4,7 @@ ruby file: ".ruby-version"
 
 gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 gem "pg", "~> 1.1"
-gem "puma", "8.1.1"
+gem "puma", "8.1.2"
 gem "jwt", "3.3.0"
 
 # Transitive dependencies held to releases that are at least 14 days old.

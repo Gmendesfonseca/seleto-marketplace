@@ -27,6 +27,8 @@ services:
       PSP_WEBHOOK_SECRET: ${PSP_WEBHOOK_SECRET:-dev-only-webhook-secret}
       PSP_URL: http://psp:4000
       PSP_CALLBACK_URL: http://app:3000/webhooks/psp
+      # Empty by default: the balances endpoint answers 502 until a ledger is configured.
+      LEDGER_URL: ${LEDGER_URL:-}
       RAILS_DEVELOPMENT_HOSTS: app
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"

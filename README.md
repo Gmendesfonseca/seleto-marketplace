@@ -40,6 +40,7 @@ Configuration:
 | `SECRET_KEY_BASE` | Required in production |
 | `PSP_WEBHOOK_SECRET` | Shared HMAC secret for PSP webhooks. Required outside the test environment; the app refuses to boot without it. |
 | `PSP_URL`, `PSP_CALLBACK_URL` | Where to reach the PSP, and the webhook URL it is told to call back |
+| `LEDGER_URL` | Base URL of the ledger service (for example `http://ledger:8080`), read server-side by the balances endpoint. Optional: when unset the app boots and that endpoint answers `502`. |
 | `AWS_ENDPOINT_URL`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | SQS access for the outbox relay. Compose points the endpoint at Floci, an AWS emulator that is only reachable inside the compose network. |
 | `SQS_QUEUE_NAME` | Queue the relay publishes to (default `seleto-ledger-events`) |
 
@@ -60,12 +61,15 @@ Errors are JSON: `{"error": "<code>"}` or `{"errors": {"<field>": [...]}}` for v
 | `GET /health` | anyone | `200 {"status":"ok"}` |
 | `POST /gigs` | company | `201` gig; `403` for candidates; `422` on invalid input |
 | `GET /gigs` | any authenticated user | `200` open gigs, newest first |
+| `GET /gigs?mine=true` | company | `200` every gig of the caller's company in any status, newest first; `403` for candidates |
+| `GET /bids/mine` | candidate | `200` the caller's bids, newest first, each with `gig: {id, title, status}`; `403` for companies |
 | `POST /gigs/:gig_id/bids` | candidate | `201` bid; `404` unknown gig; `409` gig not open; `422` invalid or duplicate bid |
 | `GET /gigs/:gig_id/bids` | owning company | `200` bids; `404` for any other company; `403` for candidates |
 | `POST /gigs/:gig_id/bids/:id/accept` | owning company | `200` `{gig, bid}`; `404` for any other company; `409` if already awarded; `403` for candidates |
 | `GET /gigs/:gig_id/escrow` | owning company | `200` escrow; `404` for any other company; `409` if the gig has no escrow yet; `403` for candidates |
 | `POST /gigs/:gig_id/escrow/fund` | owning company | `201` escrow with its `psp_payment_id` on the first call, `200` with the same payment on repeats; `404` for any other company; `409` if not awarded; `502` if the PSP is down; `403` for candidates |
 | `POST /gigs/:gig_id/escrow/release` | owning company | `200` escrow with `status: released` and `released_at`; `404` for any other company; `409` `escrow_not_funded` if not funded yet; `409` `already_released` on a second release; `409` `gig_not_awarded` if there is no escrow; `403` for candidates |
+| `GET /gigs/:gig_id/balances` | owning company, or the candidate whose bid was accepted | `200` `{escrow, candidate_payable}`, each `{account, balance_cents}` read from the ledger (`null` when the ledger has no such account yet); `404` for anyone else; `409` `gig_not_awarded`; `502` `ledger_unavailable` if the ledger is down, slow or not configured |
 | `POST /webhooks/psp` | the PSP (HMAC, no JWT) | `200` processed, ignored or duplicate; `401` bad or missing signature; `400` stale timestamp or malformed event |
 
 Accepting a bid marks the gig `awarded`, the bid `accepted` and the other bids `rejected` in one transaction under a row lock on the gig, so two concurrent accepts cannot both succeed. The same transaction creates the gig's `pending` escrow for the accepted amount, in integer cents.

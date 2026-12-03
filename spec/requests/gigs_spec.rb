@@ -50,6 +50,37 @@ RSpec.describe "Gigs", type: :request do
       end
     end
 
+    describe "?mine=true" do
+      it "lists every gig of the company in any status, newest first, and no other company's" do
+        open_gig = create_gig(title: "Open")
+        awarded = create_gig(title: "Awarded", status: "awarded")
+        create_gig(title: "Other", company_id: "company-b")
+
+        get "/gigs", params: { mine: "true" }, headers: company_headers(company_id: "company-a")
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.pluck("id")).to eq([ awarded.id, open_gig.id ])
+        expect(response.parsed_body.first).to include("title" => "Awarded", "status" => "awarded")
+      end
+
+      it "answers 403 to a candidate" do
+        get "/gigs", params: { mine: "true" }, headers: candidate_headers
+
+        expect(response).to have_http_status(:forbidden)
+        expect(response.parsed_body).to eq("error" => "forbidden")
+      end
+
+      it "keeps the open-gigs behaviour for any other value" do
+        open_gig = create_gig(title: "Open")
+        create_gig(title: "Taken", status: "awarded")
+
+        get "/gigs", params: { mine: "false" }, headers: candidate_headers
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body.pluck("id")).to eq([ open_gig.id ])
+      end
+    end
+
     it "answers 401 without a token" do
       get "/gigs"
 

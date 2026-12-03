@@ -1,10 +1,15 @@
 class BidsController < ApplicationController
-  before_action :require_candidate!, only: :create
+  before_action :require_candidate!, only: %i[create mine]
   before_action :require_company!, only: %i[index accept]
 
   def index
     gig = Gig.where(company_id: current_company_id).find(params[:gig_id])
     render json: gig.bids.order(:id).map { |bid| BidSerializer.call(bid) }
+  end
+
+  def mine
+    bids = Bid.where(profile_id: current_profile_id).includes(:gig).order(id: :desc)
+    render json: bids.map { |bid| BidSerializer.call(bid).merge(gig: bid.gig.slice(:id, :title, :status)) }
   end
 
   def create

@@ -2,7 +2,11 @@ Rails.application.routes.draw do
   get "health", to: "health#show"
   post "webhooks/psp", to: "webhooks#psp"
 
+  get "bids/mine", to: "bids#mine"
+
   resources :gigs, only: %i[index create] do
+    resource :balances, only: :show
+
     resource :escrow, only: :show do
       post :fund
       post :release

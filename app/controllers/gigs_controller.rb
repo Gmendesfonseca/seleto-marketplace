@@ -2,7 +2,10 @@ class GigsController < ApplicationController
   before_action :require_company!, only: :create
 
   def index
-    gigs = Gig.open_gigs.order(id: :desc)
+    return render_forbidden if mine? && !company_user?
+
+    gigs = mine? ? Gig.where(company_id: current_company_id) : Gig.open_gigs
+    gigs = gigs.order(id: :desc)
     render json: gigs.map { |gig| GigSerializer.call(gig) }
   end
 
@@ -17,6 +20,10 @@ class GigsController < ApplicationController
   end
 
   private
+
+  def mine?
+    params[:mine] == "true"
+  end
 
   def gig_params
     params.permit(:title, :description, :budget_cents, :currency)

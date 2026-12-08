@@ -9,7 +9,7 @@ gem "jwt", "3.3.0"
 gem "aws-sdk-sqs", "1.130.0"
 
 # Transitive dependencies held to releases that are at least 14 days old.
-gem "aws-sdk-core", "3.269.0", require: false
+gem "aws-sdk-core", "3.272.0", require: false
 gem "aws-partitions", "1.1307.0", require: false
 gem "aws-sigv4", "1.12.1", require: false
 gem "aws-eventstream", "1.4.1", require: false

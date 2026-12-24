@@ -4,7 +4,7 @@ class GigsController < ApplicationController
   def index
     return render_forbidden if mine? && !company_user?
 
-    gigs = newest_first(mine? ? current_company_gigs : Gig.open_gigs)
+    gigs = newest_first(mine? ? current_company_gigs : Gig.open)
     render json: gigs.map { |gig| GigSerializer.call(gig) }
   end
 

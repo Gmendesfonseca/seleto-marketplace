@@ -103,9 +103,25 @@ RSpec.describe "POST /webhooks/psp", type: :request do
     deliver(event(id: "evt_2"))
 
     expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq("status" => "duplicate")
     expect(escrow.reload).to be_funded
     expect(ProcessedWebhookEvent.order(:id).pluck(:event_id, :status, :detail))
-      .to eq([ [ "evt_1", "processed", nil ], [ "evt_2", "ignored", "already_funded" ] ])
+      .to eq([ [ "evt_1", "processed", nil ], [ "evt_2", "processed", "already_funded" ] ])
+  end
+
+  it "leaves a released escrow alone when a new success event arrives for it" do
+    escrow.mark_funded!
+    escrow.release!
+    before = escrow.reload.attributes
+
+    deliver(event(id: "evt_late"))
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq("status" => "duplicate")
+    expect(escrow.reload.attributes).to eq(before)
+    expect(OutboxEvent.count).to eq(0)
+    expect(ProcessedWebhookEvent.pluck(:event_id, :status, :detail))
+      .to eq([ [ "evt_late", "processed", "already_released" ] ])
   end
 
   it "answers 401 to a forged signature and changes nothing" do

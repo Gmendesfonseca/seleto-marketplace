@@ -3,12 +3,12 @@ class BidsController < ApplicationController
   before_action :require_company!, only: %i[index accept]
 
   def index
-    gig = Gig.where(company_id: current_company_id).find(params[:gig_id])
-    render json: gig.bids.order(:id).map { |bid| BidSerializer.call(bid) }
+    gig = current_company_gigs.find(params[:gig_id])
+    render json: oldest_first(gig.bids).map { |bid| BidSerializer.call(bid) }
   end
 
   def mine
-    bids = Bid.where(profile_id: current_profile_id).includes(:gig).order(id: :desc)
+    bids = newest_first(Bid.where(profile_id: current_profile_id).includes(:gig))
     render json: bids.map { |bid| BidSerializer.call(bid).merge(gig: bid.gig.slice(:id, :title, :status)) }
   end
 

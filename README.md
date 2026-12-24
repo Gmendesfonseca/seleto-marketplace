@@ -56,6 +56,8 @@ A token with a non-null `companyId` belongs to a company user; a token with `com
 
 Errors are JSON: `{"error": "<code>"}` or `{"errors": {"<field>": [...]}}` for validation.
 
+List endpoints return at most 100 items per request. For the next page, pass the last `id` received: `?before=<id>` on the newest-first lists (`GET /gigs`, `GET /bids/mine`) and `?after=<id>` on the oldest-first `GET /gigs/:gig_id/bids`. A cursor that is not an integer is ignored.
+
 | Method and path | Who | Result |
 | --- | --- | --- |
 | `GET /health` | anyone | `200 {"status":"ok"}` |

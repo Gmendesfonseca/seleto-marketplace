@@ -18,7 +18,7 @@ gem "rexml", "3.4.4", require: false
 gem "crass", "1.0.8", require: false
 gem "json", "3.1.0", require: false
 gem "rack", "3.2.8", require: false
-gem "websocket-driver", "0.9.1", require: false
+gem "websocket-driver", "0.9.2", require: false
 gem "websocket-extensions", "0.2.0", require: false
 
 group :development, :test do

@@ -18,7 +18,8 @@ class PspEventProcessor
       )
       status, detail = apply
       record.update!(status: status, detail: detail)
-      status
+      # A new event id for an escrow that has moved past pending is answered like a redelivery.
+      EscrowFunding::SETTLED_DETAILS.include?(detail) ? "duplicate" : status
     end
   rescue ActiveRecord::RecordNotUnique
     "duplicate"

@@ -17,6 +17,8 @@ class EscrowFunding
     true
   end
 
+  SETTLED_DETAILS = %w[already_funded already_released].freeze
+
   # Applies the data of a successful payment and returns [status, detail] for the webhook event record.
   # The caller opens the transaction, so the event record and the escrow change commit together.
   def self.settle(data)
@@ -24,7 +26,7 @@ class EscrowFunding
     # a lock while the PSP answers, so the event can arrive before the payment id is stored.
     escrow = Escrow.lock.find_by(id: data["reference"])
     return [ "ignored", "unknown_payment" ] unless escrow&.payment_matches?(data["payment_id"])
-    return [ "ignored", "already_funded" ] if escrow.funded?
+    return [ "processed", "already_#{escrow.status}" ] unless escrow.pending?
     return [ "rejected", "amount_or_currency_mismatch" ] unless escrow.amount_matches?(data["amount_cents"], data["currency"])
 
     escrow.mark_funded!(data["payment_id"])

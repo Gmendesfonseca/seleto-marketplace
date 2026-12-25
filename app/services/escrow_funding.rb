@@ -17,8 +17,6 @@ class EscrowFunding
     true
   end
 
-  SETTLED_DETAILS = %w[already_funded already_released].freeze
-
   # Applies the data of a successful payment and returns [status, detail] for the webhook event record.
   # The caller opens the transaction, so the event record and the escrow change commit together.
   def self.settle(data)

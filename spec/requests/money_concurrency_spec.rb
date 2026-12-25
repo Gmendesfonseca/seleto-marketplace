@@ -1,7 +1,7 @@
 require "rails_helper"
 
-# Real commits and real connections: the test holds the escrow row lock until both requests are waiting on
-# a lock, so they are guaranteed to overlap.
+# Real commits and real connections: the test holds the escrow row lock and starts each request only once the
+# one before it is waiting, so the requests overlap and reach the row in a known order.
 RSpec.describe "Concurrent money movements", type: :request do
   self.use_transactional_tests = false
 
@@ -18,20 +18,24 @@ RSpec.describe "Concurrent money movements", type: :request do
     )
   end
 
+  def wait_until_waiting(count)
+    deadline = 10.seconds.from_now
+    sleep(0.05) while ActiveRecord::Base.uncached { waiting_on_a_lock } < count && Time.current < deadline
+  end
+
   def race(escrow, requests)
-    threads = nil
+    threads = []
     escrow.with_lock do
-      threads = requests.map do |path, headers|
-        Thread.new do
+      requests.each do |path, headers|
+        threads << Thread.new do
           ActiveRecord::Base.connection_pool.with_connection do
             session = ActionDispatch::Integration::Session.new(Rails.application)
             session.post(path, headers: headers)
             session.response.status
           end
         end
+        wait_until_waiting(threads.size)
       end
-      deadline = 10.seconds.from_now
-      sleep(0.05) while ActiveRecord::Base.uncached { waiting_on_a_lock } < requests.size && Time.current < deadline
     end
     threads.map(&:value)
   end
@@ -39,24 +43,31 @@ RSpec.describe "Concurrent money movements", type: :request do
   let(:company) { company_headers(company_id: "company-a") }
   let(:candidate) { candidate_headers(profile_id: "person-1") }
 
-  it "lets only one of a release and a refund happen" do
-    escrow = create_escrow("funded")
+  def release_and_refund(escrow)
     allow(PspClient).to receive(:create_refund).and_return(PspClient::Refund.new("re_1", "pending"))
     base = "/gigs/#{escrow.gig_id}/escrow"
+    { release: [ "#{base}/release", company ], refund: [ "#{base}/refund", candidate ] }
+  end
 
-    release_status, refund_status = race(escrow, [ [ "#{base}/release", company ], [ "#{base}/refund", candidate ] ])
+  it "refuses a refund that arrives while a release is going through" do
+    escrow = create_escrow("funded")
+    requests = release_and_refund(escrow)
 
-    case escrow.reload.status
-    when "released"
-      expect([ release_status, refund_status ]).to eq([ 200, 409 ])
-      expect(PspClient).not_to have_received(:create_refund)
-      expect(OutboxEvent.pluck(:event_type)).to eq([ "escrow.released" ])
-    when "refunding"
-      expect([ release_status, refund_status ]).to eq([ 409, 201 ])
-      expect(OutboxEvent.count).to eq(0)
-    else
-      raise "unexpected status #{escrow.status}"
-    end
+    expect(race(escrow, requests.values_at(:release, :refund))).to eq([ 200, 409 ])
+
+    expect(escrow.reload).to be_released
+    expect(PspClient).not_to have_received(:create_refund)
+    expect(OutboxEvent.pluck(:event_type)).to eq([ "escrow.released" ])
+  end
+
+  it "refuses a release that arrives while a refund is going through" do
+    escrow = create_escrow("funded")
+    requests = release_and_refund(escrow)
+
+    expect(race(escrow, requests.values_at(:refund, :release))).to eq([ 201, 409 ])
+
+    expect(escrow.reload).to be_refunding
+    expect(OutboxEvent.count).to eq(0)
   end
 
   it "creates one payout, under one idempotency key, for two simultaneous requests" do

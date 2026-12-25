@@ -24,7 +24,7 @@ RSpec.describe OutboxEvent do
   end
 
   it "refuses an unknown event type at the database" do
-    event = described_class.new(event_type: "escrow.refunded", payload: {}, occurred_at: Time.current)
+    event = described_class.new(event_type: "escrow.cancelled", payload: {}, occurred_at: Time.current)
 
     expect { event.save!(validate: false) }
       .to raise_error(ActiveRecord::StatementInvalid)

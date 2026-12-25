@@ -47,4 +47,24 @@ RSpec.describe PspClient do
 
     expect { client.create_payment(**args) }.to raise_error(PspClient::Error)
   end
+
+  it "posts a refund with its idempotency key" do
+    stub_response(http_response(Net::HTTPCreated, { id: "re_1", status: "pending" }.to_json))
+
+    refund = client.create_refund(payment_id: "pay_1", amount_cents: 900, currency: "BRL", idempotency_key: "key-r")
+
+    expect(refund).to have_attributes(id: "re_1", status: "pending")
+    expect([ @request.path, @request["Idempotency-Key"] ]).to eq([ "/refunds", "key-r" ])
+    expect(JSON.parse(@request.body)).to eq("payment_id" => "pay_1", "amount_cents" => 900, "currency" => "BRL")
+  end
+
+  it "posts a payout with its idempotency key" do
+    stub_response(http_response(Net::HTTPCreated, { id: "po_1", status: "pending" }.to_json))
+
+    payout = client.create_payout(reference: "3", amount_cents: 900, currency: "BRL", idempotency_key: "key-p")
+
+    expect(payout).to have_attributes(id: "po_1", status: "pending")
+    expect([ @request.path, @request["Idempotency-Key"] ]).to eq([ "/payouts", "key-p" ])
+    expect(JSON.parse(@request.body)).to eq("reference" => "3", "amount_cents" => 900, "currency" => "BRL")
+  end
 end

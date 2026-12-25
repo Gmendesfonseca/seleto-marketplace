@@ -1,7 +1,11 @@
 # Applies one verified PSP event. Each event id is stored once (unique index), so a
 # redelivery is answered as a duplicate and changes nothing. The event row and the
-# escrow change commit together, so a failure rolls both back and the PSP retries.
+# change it causes commit together, so a failure rolls both back and the PSP retries.
 class PspEventProcessor
+  HANDLERS = {
+    "payment.succeeded" => EscrowFunding, "refund.succeeded" => EscrowRefund, "payout.succeeded" => EscrowPayout
+  }.freeze
+
   def self.call(event)
     new(event).call
   end
@@ -18,8 +22,8 @@ class PspEventProcessor
       )
       status, detail = apply
       record.update!(status: status, detail: detail)
-      # A new event id for an escrow that has moved past pending is answered like a redelivery.
-      EscrowFunding::SETTLED_DETAILS.include?(detail) ? "duplicate" : status
+      # An "already_..." detail is a new event id for money that has moved on; it is answered like a redelivery.
+      detail.to_s.start_with?("already_") ? "duplicate" : status
     end
   rescue ActiveRecord::RecordNotUnique
     "duplicate"
@@ -28,11 +32,13 @@ class PspEventProcessor
   private
 
   def apply
-    return [ "ignored", "unsupported_event_type" ] unless @event["type"] == "payment.succeeded"
+    handler = HANDLERS[@event["type"]]
+    return [ "ignored", "unsupported_event_type" ] unless handler
 
-    status, detail = EscrowFunding.settle(@data)
-    if detail == "unknown_payment"
-      Rails.logger.warn("PSP event #{@event['id']} references an unknown payment #{@data['payment_id'].inspect}")
+    status, detail = handler.settle(@data)
+    if status == "ignored"
+      subject = @data["payment_id"] || @data["reference"]
+      Rails.logger.warn("PSP event #{@event['id']} references an #{detail.tr('_', ' ')} #{subject.inspect}")
     end
     [ status, detail ]
   end

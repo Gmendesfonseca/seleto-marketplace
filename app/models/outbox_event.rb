@@ -1,7 +1,7 @@
 # One row per event to publish. It is written in the same transaction as the change it reports, and
 # OutboxRelay later sends it to the queue; the row id is the eventId consumers dedupe by.
 class OutboxEvent < ApplicationRecord
-  TYPES = %w[escrow.funded escrow.released].freeze
+  TYPES = %w[escrow.funded escrow.released escrow.refunded payout.paid].freeze
 
   validates :event_type, inclusion: { in: TYPES }
 

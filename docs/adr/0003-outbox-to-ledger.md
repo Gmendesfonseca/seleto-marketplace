@@ -8,7 +8,7 @@ A separate ledger service records every money movement as balanced entries. It m
 
 ## Decision
 
-- **Transactional outbox.** `escrow.funded` is inserted into `outbox_events` in the transaction that funds the escrow (the webhook processor), and `escrow.released` in the release transaction. The event exists if and only if the change committed. The row id is a UUID and is the `eventId`.
+- **Transactional outbox.** `escrow.funded` is inserted into `outbox_events` in the transaction that funds the escrow (the webhook processor), and `escrow.released` in the release transaction. `escrow.refunded` and `payout.paid` follow the same rule ([ADR 0004](0004-disputes-refunds-and-payouts.md)). The event exists if and only if the change committed. The row id is a UUID and is the `eventId`.
 - **A relay process, not the request path.** `bin/outbox_relay` polls unpublished rows in batches of 10 with `FOR UPDATE SKIP LOCKED`, sends each body to the SQS standard queue `seleto-ledger-events` and sets `published_at`. Several relays can run at once without sending the same row concurrently, because a locked row is skipped. A failed send increments `attempts`, stores `last_error` and sets `next_attempt_at` with exponential backoff (capped at 5 minutes), so one bad row does not block the others.
 - **SQS between the services.** The queue decouples the two services in time: the ledger can be down and catch up, and the marketplace never calls it. A standard queue is enough because ordering is not relied on; each event carries all the data the consumer needs.
 - **At-least-once delivery.** If a relay dies after a send and before the row is marked, the row is sent again. SQS standard queues can also deliver a message twice. Exactly-once is not attempted.

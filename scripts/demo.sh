@@ -2,7 +2,8 @@
 # End-to-end demo against the compose stack (app + psp + postgres + relay + floci):
 # post a gig, bid, accept, fund the escrow, let the fake PSP deliver the signed webhook several
 # times, release the escrow, then check the outbox relay delivered one message per event to the
-# queue. Exits non-zero when any assertion fails.
+# queue. It then pays the candidate out, and runs a second gig through dispute and refund.
+# Exits non-zero when any assertion fails.
 #   scripts/demo.sh               # builds, starts, runs, tears the stack down
 #   DEMO_KEEP=1 scripts/demo.sh   # leaves the stack running afterwards
 set -euo pipefail
@@ -195,6 +196,46 @@ check "the funded message carries the contract fields" "escrow.funded:company-a:
   "$(queued '.[] | select(.type == "escrow.funded") | "\(.type):\(.data.companyId):\(.data.profileId):\(.data.amountCents):\(.data.currency)"')"
 check "the released message carries the same gig and escrow" "1" \
   "$(queued '[.[] | [.data.gigId, .data.escrowId]] | unique | length')"
+
+echo "== payout"
+api POST "$APP/gigs/$GIG_ID/escrow/payout" "$COMPANY_A"
+check "a company cannot ask for the payout" 403 "$STATUS"
+api POST "$APP/gigs/$GIG_ID/escrow/payout" "$CANDIDATE"
+check "the candidate asks for the payout" "201:pending" "$STATUS:$(jq -r .payout_status <<<"$BODY")"
+
+escrow_is() { # gigId field value
+  api GET "$APP/gigs/$1/escrow" "$COMPANY_A"
+  [ "$(jq -r ".$2" <<<"$BODY")" = "$3" ]
+}
+wait_for 60 escrow_is "$GIG_ID" payout_status paid || true
+check "the payout becomes paid" paid "$(jq -r .payout_status <<<"$BODY")"
+
+echo "== dispute and refund"
+api POST "$APP/gigs" "$COMPANY_A" '{"title":"Logo","description":"Draw it","budget_cents":500}'
+REFUND_GIG_ID="$(jq -r .id <<<"$BODY")"
+api POST "$APP/gigs/$REFUND_GIG_ID/bids" "$CANDIDATE" '{"amount_cents":500,"message":"I can do it"}'
+api POST "$APP/gigs/$REFUND_GIG_ID/bids/$(jq -r .id <<<"$BODY")/accept" "$COMPANY_A"
+api POST "$APP/gigs/$REFUND_GIG_ID/escrow/fund" "$COMPANY_A"
+check "a second escrow is funded on request" 201 "$STATUS"
+wait_for 60 escrow_is "$REFUND_GIG_ID" status funded || true
+
+api POST "$APP/gigs/$REFUND_GIG_ID/escrow/dispute" "$COMPANY_A" '{"reason":"Not delivered"}'
+check "company A disputes it" "200:disputed:company" "$STATUS:$(jq -r '"\(.status):\(.disputed_by)"' <<<"$BODY")"
+api POST "$APP/gigs/$REFUND_GIG_ID/escrow/refund" "$COMPANY_A"
+check "the company cannot refund itself" 403 "$STATUS"
+api POST "$APP/gigs/$REFUND_GIG_ID/escrow/refund" "$CANDIDATE"
+check "the candidate agrees to refund" "201:refunding" "$STATUS:$(jq -r .status <<<"$BODY")"
+api POST "$APP/gigs/$REFUND_GIG_ID/escrow/release" "$COMPANY_A"
+check "a refunding escrow cannot be released" 409 "$STATUS"
+wait_for 60 escrow_is "$REFUND_GIG_ID" status refunded || true
+check "the escrow becomes refunded" refunded "$(jq -r .status <<<"$BODY")"
+
+# The funded and released events of the first gig were drained above.
+later_queued() { drain_queue && [ "$(jq -s 'length' "$MESSAGES")" -ge 5 ]; }
+wait_for 90 later_queued || true
+drain_queue
+check "the payout and the second gig queued one message each per event" \
+  "escrow.funded,escrow.funded,escrow.refunded,escrow.released,payout.paid" "$(queued '[.[].type] | sort | join(",")')"
 
 echo "== summary"
 printf 'gig %s, bid %s, payment %s\n' "$GIG_ID" "$BID_ID" "$PAYMENT_ID"

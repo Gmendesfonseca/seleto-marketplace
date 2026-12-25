@@ -3,7 +3,7 @@ require "net/http"
 require "uri"
 
 module Psp
-  # Delivers payment.succeeded to the callback URL. The same event (same id) is sent
+  # Delivers the success event of a payment, refund or payout to its callback URL. The same event (same id) is sent
   # `duplicate_deliveries` times to exercise the receiver's idempotency; each delivery is
   # re-signed and retried with exponential backoff on a non-2xx answer or a network error,
   # up to max_attempts.
@@ -58,9 +58,7 @@ module Psp
     end
 
     def event_body(payment)
-      { id: payment.event_id, type: "payment.succeeded",
-        data: { payment_id: payment.id, reference: payment.reference, amount_cents: payment.amount_cents,
-                currency: payment.currency } }.to_json
+      { id: payment.event_id, type: payment.event_type, data: payment.event_data }.to_json
     end
   end
 end

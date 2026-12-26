@@ -12,7 +12,7 @@ Freelance gig marketplace for Seleto, built as a Rails API: companies post gigs,
 | `seleto-notifications` | Notification delivery |
 | `seleto-mfe` | Front end |
 | `seleto-ledger` | Consumes the escrow events this service publishes (see [Events](#events)) |
-| `seleto-marketplace` (this repo) | Gigs, bids, bid acceptance, escrow funding and release |
+| `seleto-marketplace` (this repo) | Gigs, bids, bid acceptance, escrow funding, release, disputes, refunds and payouts |
 
 This service has no users table. It trusts the access token issued by `seleto-backend` and stores only the opaque `companyId` and `profileId` strings from it. See [ADR 0001](docs/adr/0001-rails-for-the-marketplace.md).
 
@@ -68,11 +68,16 @@ List endpoints return at most 100 items per request. For the next page, pass the
 | `POST /gigs/:gig_id/bids` | candidate | `201` bid; `404` unknown gig; `409` gig not open; `422` invalid or duplicate bid |
 | `GET /gigs/:gig_id/bids` | owning company | `200` bids; `404` for any other company; `403` for candidates |
 | `POST /gigs/:gig_id/bids/:id/accept` | owning company | `200` `{gig, bid}`; `404` for any other company; `409` if already awarded; `403` for candidates |
-| `GET /gigs/:gig_id/escrow` | owning company | `200` escrow; `404` for any other company; `409` if the gig has no escrow yet; `403` for candidates |
+| `GET /gigs/:gig_id/escrow` | owning company, or the accepted candidate | `200` escrow; `404` for any other company; `403` for any other candidate; `409` if the gig has no escrow yet |
 | `POST /gigs/:gig_id/escrow/fund` | owning company | `201` escrow with its `psp_payment_id` on the first call, `200` with the same payment on repeats; `404` for any other company; `409` if not awarded; `502` if the PSP is down; `403` for candidates |
-| `POST /gigs/:gig_id/escrow/release` | owning company | `200` escrow with `status: released` and `released_at`; `404` for any other company; `409` `escrow_not_funded` if not funded yet; `409` `already_released` on a second release; `409` `gig_not_awarded` if there is no escrow; `403` for candidates |
+| `POST /gigs/:gig_id/escrow/release` | owning company | From `funded` or `disputed`: `200` escrow with `status: released` and `released_at`; `404` for any other company; `409` `escrow_not_funded`, `already_released`, `refund_in_progress` or `already_refunded`; `403` for candidates |
+| `POST /gigs/:gig_id/escrow/dispute` `{"reason"}` | owning company or accepted candidate | From `funded`: `200` escrow with `status: disputed`; `422` for a blank reason or one over 1000 characters; `404` for anyone else; `409` `escrow_not_funded`, `already_disputed`, `already_released`, `refund_in_progress` or `already_refunded` |
+| `POST /gigs/:gig_id/escrow/refund` | accepted candidate | From `funded` or `disputed`: `201` escrow with `status: refunding`; `200` once the PSP has already answered; `404` for any other candidate; `403` for companies; `409` `escrow_not_funded`, `already_released` or `already_refunded`; `502` if the PSP is down (the escrow stays `refunding`, call again) |
+| `POST /gigs/:gig_id/escrow/payout` | accepted candidate | From `released`: `201` escrow with `payout_status: pending`; `200` once the PSP has already answered; `404` for any other candidate; `403` for companies; `409` `escrow_not_released`; `502` if the PSP is down (call again) |
 | `GET /gigs/:gig_id/balances` | owning company, or the candidate whose bid was accepted | `200` `{escrow, candidate_payable}`, each `{account, balance_cents}` read from the ledger (`null` when the ledger has no such account yet); `404` for anyone else; `409` `gig_not_awarded`; `502` `ledger_unavailable` if the ledger is down, slow or not configured |
 | `POST /webhooks/psp` | the PSP (HMAC, no JWT) | `200` processed, ignored or duplicate; `401` bad or missing signature; `400` stale timestamp or malformed event |
+
+The escrow JSON is `id`, `gig_id`, `amount_cents`, `currency`, `status`, `psp_payment_id`, `funded_at`, `released_at`, `disputed_at`, `dispute_reason`, `disputed_by` (`company` or `candidate`), `refunded_at` and `payout_status` (`null`, `pending` or `paid`). Every escrow endpoint answers `409` `gig_not_awarded` when the gig has no escrow.
 
 Accepting a bid marks the gig `awarded`, the bid `accepted` and the other bids `rejected` in one transaction under a row lock on the gig, so two concurrent accepts cannot both succeed. The same transaction creates the gig's `pending` escrow for the accepted amount, in integer cents.
 
@@ -105,11 +110,31 @@ sequenceDiagram
 - **Amount or currency mismatch** records the event as `rejected` and leaves the escrow `pending`.
 - **Unknown payment** answers `200` and is logged, so the PSP stops retrying an event that can never match.
 
+### Disputes, refunds and payouts
+
+Money moves only by decision of the party that gives it up. See [ADR 0004](docs/adr/0004-disputes-refunds-and-payouts.md).
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> funded: payment.succeeded
+    funded --> released: company releases
+    funded --> disputed: either party disputes
+    funded --> refunding: candidate refunds
+    disputed --> released: company concedes
+    disputed --> refunding: candidate concedes
+    refunding --> refunded: refund.succeeded
+```
+
+A released escrow can then be paid out to the candidate, once: the payout goes `pending` to `paid` on `payout.succeeded`. A company that wants its money back opens a dispute. **There is no arbiter:** neither side can force the other, so a dispute nobody concedes keeps the money held indefinitely.
+
+The fake PSP also takes `POST /refunds {payment_id, amount_cents, currency}` (full refund of a succeeded payment) and `POST /payouts {reference, amount_cents, currency}`, both with an `Idempotency-Key`, and confirms them with signed `refund.succeeded` and `payout.succeeded` webhooks, with the same retries and duplicates as payments. Refund events go to the payment's callback URL and payout events to `PSP_PAYOUT_CALLBACK_URL`.
+
 Fake PSP knobs (`psp` service environment): `PSP_DUPLICATE_DELIVERIES` (default 3, or `duplicate_deliveries` in the create request), `PSP_DELIVERY_DELAY` seconds (default 1), `PSP_MAX_ATTEMPTS` (default 5) and `PSP_RETRY_BASE_DELAY` seconds (default 0.5, doubling).
 
 ## Events
 
-Funding and releasing an escrow each write an event to the `outbox_events` table in the same transaction as the change. `bin/outbox_relay` (the `relay` compose service) polls unpublished rows in small batches with `FOR UPDATE SKIP LOCKED`, sends them to the SQS standard queue `seleto-ledger-events` and sets `published_at`. A failed send keeps the row, counts the attempt, records `last_error` and retries with exponential backoff (capped at 5 minutes). See [ADR 0003](docs/adr/0003-outbox-to-ledger.md).
+Funding, releasing and refunding an escrow, and paying a payout, each write an event to the `outbox_events` table in the same transaction as the change. `bin/outbox_relay` (the `relay` compose service) polls unpublished rows in small batches with `FOR UPDATE SKIP LOCKED`, sends them to the SQS standard queue `seleto-ledger-events` and sets `published_at`. A failed send keeps the row, counts the attempt, records `last_error` and retries with exponential backoff (capped at 5 minutes). See [ADR 0003](docs/adr/0003-outbox-to-ledger.md).
 
 Delivery is at-least-once: a relay that crashes between sending and marking a row sends it again. Consumers must dedupe by `eventId`.
 
@@ -131,11 +156,21 @@ Message body:
 }
 ```
 
-`type` is `escrow.funded` (written when the PSP webhook funds the escrow) or `escrow.released` (written by the release endpoint). `profileId` is the candidate whose bid was accepted. Every id is a string; `amountCents` is an integer.
+`type` is one of the following, all with the same `data` fields. SQS standard queues may reorder them.
+
+| Type | Written when | Ledger debit | Ledger credit |
+| --- | --- | --- | --- |
+| `escrow.funded` | the PSP webhook funds the escrow | `psp_clearing` | `escrow:<gigId>` |
+| `escrow.released` | the company releases | `escrow:<gigId>` | `candidate_payable:<profileId>` |
+| `escrow.refunded` | the PSP webhook confirms the refund | `escrow:<gigId>` | `psp_clearing` |
+| `payout.paid` | the PSP webhook confirms the payout | `candidate_payable:<profileId>` | `psp_clearing` |
+
+One escrow never writes both `escrow.released` and `escrow.refunded`.
+ `profileId` is the candidate whose bid was accepted. Every id is a string; `amountCents` is an integer.
 
 ## Demo
 
-`scripts/demo.sh` builds and starts the stack, runs the whole flow (post gig, bid, accept, fund, wait for the webhook) and asserts the guards: a refresh token gets `401`, another company gets `404` on fund, a forged webhook gets `401`, and the PSP delivered at least 3 times while exactly one processed event and one funded escrow exist. It then releases the escrow (a second release gets `409`) and checks that the relay published both outbox events and that the queue holds exactly one message per `eventId`, which it drains. It needs Docker, `curl`, `jq` and `openssl`, tears the stack down at the end (`DEMO_KEEP=1` keeps it) and exits non-zero on any failed check.
+`scripts/demo.sh` builds and starts the stack, runs the whole flow (post gig, bid, accept, fund, wait for the webhook) and asserts the guards: a refresh token gets `401`, another company gets `404` on fund, a forged webhook gets `401`, and the PSP delivered at least 3 times while exactly one processed event and one funded escrow exist. It then releases the escrow (a second release gets `409`) and checks that the relay published both outbox events and that the queue holds exactly one message per `eventId`, which it drains. It then pays the candidate out and takes a second gig through dispute and refund. It needs Docker, `curl`, `jq` and `openssl`, tears the stack down at the end (`DEMO_KEEP=1` keeps it) and exits non-zero on any failed check.
 
 ## CI
 
@@ -143,7 +178,10 @@ GitHub Actions runs RuboCop, RSpec against a Postgres service, a production imag
 
 ## Next
 
-Paying out the candidate, refunds and disputes are not built; `released` only records that the company released the escrow. The double-entry ledger consumes the events above in its own service.
+- **Arbitration.** A dispute ends only when one side concedes; there is no arbiter and no deadline.
+- **Failed refunds and payouts.** The PSP contract has only success events. A refund or payout the PSP refuses or never confirms stays `refunding` or `pending`; there is no reconciliation job, and retrying is manual.
+- **Partial refunds** and split releases.
+- A real PSP, including the candidate's payout destination, which the fake one does not ask for.
 
 ## License
 

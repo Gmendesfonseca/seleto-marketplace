@@ -10,6 +10,9 @@ Rails.application.routes.draw do
     resource :escrow, only: :show do
       post :fund
       post :release
+      post :dispute
+      post :refund
+      post :payout
     end
 
     resources :bids, only: %i[index create] do

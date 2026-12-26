@@ -1,15 +1,45 @@
 require "securerandom"
 
 module Psp
-  Payment = Struct.new(:id, :event_id, :amount_cents, :currency, :reference, :callback_url, :duplicate_deliveries,
-                       :status, :attempts, :deliveries, keyword_init: true) do
+  # What every provider object shares: its delivery bookkeeping and the body of GET.
+  module Delivery
     def as_json
-      { id: id, status: status, amount_cents: amount_cents, currency: currency, reference: reference,
-        duplicate_deliveries: duplicate_deliveries, attempts: attempts, deliveries: deliveries }
+      { id: id, status: status, amount_cents: amount_cents, currency: currency,
+        duplicate_deliveries: duplicate_deliveries, attempts: attempts, deliveries: deliveries }.merge(subject)
     end
   end
 
-  # In-memory payments keyed by Idempotency-Key: the same key and parameters return the same payment.
+  Payment = Struct.new(:id, :event_id, :amount_cents, :currency, :reference, :callback_url, :duplicate_deliveries,
+                       :status, :attempts, :deliveries, keyword_init: true) do
+    include Delivery
+
+    def self.prefix = "pay"
+    def event_type = "payment.succeeded"
+    def subject = { reference: reference }
+    def event_data = { payment_id: id, reference: reference, amount_cents: amount_cents, currency: currency }
+  end
+
+  Refund = Struct.new(:id, :event_id, :amount_cents, :currency, :payment_id, :callback_url, :duplicate_deliveries,
+                      :status, :attempts, :deliveries, keyword_init: true) do
+    include Delivery
+
+    def self.prefix = "re"
+    def event_type = "refund.succeeded"
+    def subject = { payment_id: payment_id }
+    def event_data = { refund_id: id, payment_id: payment_id, amount_cents: amount_cents, currency: currency }
+  end
+
+  Payout = Struct.new(:id, :event_id, :amount_cents, :currency, :reference, :callback_url, :duplicate_deliveries,
+                      :status, :attempts, :deliveries, keyword_init: true) do
+    include Delivery
+
+    def self.prefix = "po"
+    def event_type = "payout.succeeded"
+    def subject = { reference: reference }
+    def event_data = { payout_id: id, reference: reference, amount_cents: amount_cents, currency: currency }
+  end
+
+  # In-memory objects keyed by Idempotency-Key: the same key, kind and parameters return the same object.
   class Store
     KeyReused = Class.new(StandardError)
 
@@ -19,20 +49,20 @@ module Psp
       @by_id = {}
     end
 
-    def create(key, params)
+    def create(key, params, kind = Payment)
       @mutex.synchronize do
         existing = @by_key[key]
         if existing
-          raise KeyReused unless existing[:params] == params
+          raise KeyReused unless existing[:params] == params && existing[:record].instance_of?(kind)
 
-          return [ existing[:payment], false ]
+          return [ existing[:record], false ]
         end
 
-        payment = Payment.new(id: "pay_#{SecureRandom.hex(8)}", event_id: "evt_#{SecureRandom.hex(8)}",
-                              status: "pending", attempts: 0, deliveries: 0, **params)
-        @by_key[key] = { params: params, payment: payment }
-        @by_id[payment.id] = payment
-        [ payment, true ]
+        record = kind.new(id: "#{kind.prefix}_#{SecureRandom.hex(8)}", event_id: "evt_#{SecureRandom.hex(8)}",
+                          status: "pending", attempts: 0, deliveries: 0, **params)
+        @by_key[key] = { params: params, record: record }
+        @by_id[record.id] = record
+        [ record, true ]
       end
     end
 
@@ -40,10 +70,10 @@ module Psp
       @mutex.synchronize { @by_id[id] }
     end
 
-    def record_attempt(payment, delivered:)
+    def record_attempt(record, delivered:)
       @mutex.synchronize do
-        payment.attempts += 1
-        payment.deliveries += 1 if delivered
+        record.attempts += 1
+        record.deliveries += 1 if delivered
       end
     end
   end

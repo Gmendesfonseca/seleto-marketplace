@@ -13,7 +13,7 @@ gem "aws-sdk-core", "3.275.0", require: false
 gem "aws-partitions", "1.1320.0", require: false
 gem "aws-sigv4", "1.12.1", require: false
 gem "aws-eventstream", "1.4.1", require: false
-gem "jmespath", "1.6.2", require: false
+gem "jmespath", "1.7.0", require: false
 gem "rexml", "3.4.4", require: false
 gem "crass", "1.0.8", require: false
 gem "json", "3.1.0", require: false

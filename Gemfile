@@ -24,7 +24,7 @@ gem "websocket-extensions", "0.2.0", require: false
 group :development, :test do
   gem "rspec-rails", "8.1.0"
   gem "rubocop-rails-omakase", require: false
-  gem "rubocop", "1.92.3", require: false
+  gem "rubocop", "1.93.0", require: false
   gem "rubocop-ast", "1.54.0", require: false
   gem "parser", "3.3.13.0", require: false
 end
